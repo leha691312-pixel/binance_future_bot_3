@@ -326,13 +326,16 @@ class BinanceFuturesExchange:
             logger.warning("fetch_margin_info: %s", e)
         return out
 
-    def fetch_positions(self, symbols: Optional[List[str]] = None) -> List[dict]:
+    def fetch_positions(self, symbols: Optional[List[str]] = None, raise_on_error: bool = False) -> List[dict]:
+        """Non-zero positions. raise_on_error=True: do NOT return [] on API failure
+        (otherwise caller thinks every position is closed)."""
         try:
             positions = self.exchange.fetch_positions(symbols)
-            # Only non-zero
             return [p for p in positions if abs(float(p.get("contracts") or p.get("contractSize") or 0)) > 0]
         except Exception as e:
             logger.warning("fetch_positions: %s", e)
+            if raise_on_error:
+                raise
             return []
 
     def set_leverage(self, symbol: str, leverage: int) -> dict:
@@ -373,22 +376,54 @@ class BinanceFuturesExchange:
         params.setdefault("reduceOnly", True)
         return self.exchange.create_order(symbol, order_type, side, amount, None, params)
 
-    def cancel_order(self, order_id: str, symbol: str) -> dict:
+    def cancel_order(self, order_id: str, symbol: str) -> bool:
+        """Cancel one order. TP/SL are ALGO (conditional) orders on Binance Futures,
+        so try the algo endpoint first, then the normal one.
+        Returns True if cancelled (or already gone)."""
         symbol = self._normalize_symbol(symbol)
-        return self.exchange.cancel_order(order_id, symbol)
+        last_err = None
+        for params in ({"trigger": True}, {}):
+            try:
+                self.exchange.cancel_order(order_id, symbol, params)
+                return True
+            except ccxt.OrderNotFound:
+                last_err = None  # not there on this endpoint, try next
+                continue
+            except Exception as e:
+                msg = str(e)
+                if "-2011" in msg or "-2013" in msg or "Unknown order" in msg or "does not exist" in msg:
+                    last_err = None
+                    continue
+                last_err = e
+        if last_err is not None:
+            logger.warning("cancel_order %s %s: %s", symbol, order_id, last_err)
+            return False
+        return True  # not found on either endpoint = already filled/cancelled
 
-    def cancel_all_orders(self, symbol: str) -> list:
+    def cancel_all_orders(self, symbol: str) -> bool:
+        """Cancel ALL open orders of a symbol: normal orders AND algo TP/SL orders."""
         symbol = self._normalize_symbol(symbol)
-        try:
-            return self.exchange.cancel_all_orders(symbol)
-        except Exception as e:
-            logger.warning("cancel_all_orders %s: %s", symbol, e)
-            return []
+        ok = True
+        for params in ({}, {"trigger": True}):
+            try:
+                self.exchange.cancel_all_orders(symbol, params)
+            except Exception as e:
+                logger.warning("cancel_all_orders %s %s: %s", symbol, params or "normal", e)
+                ok = False
+        return ok
 
-    def fetch_open_orders(self, symbol: Optional[str] = None) -> List[dict]:
+    def fetch_open_orders(self, symbol: Optional[str] = None, include_algo: bool = True) -> List[dict]:
+        """Open orders incl. algo TP/SL orders (ccxt needs trigger=True for those)."""
         if symbol:
             symbol = self._normalize_symbol(symbol)
-        return self.exchange.fetch_open_orders(symbol)
+        out: List[dict] = []
+        out += self.exchange.fetch_open_orders(symbol)
+        if include_algo:
+            try:
+                out += self.exchange.fetch_open_orders(symbol, None, None, {"trigger": True})
+            except Exception as e:
+                logger.warning("fetch_open_orders(algo) %s: %s", symbol, e)
+        return out
 
     def fetch_funding_rate(self, symbol: str) -> float:
         symbol = self._normalize_symbol(symbol)

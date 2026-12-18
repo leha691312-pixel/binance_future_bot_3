@@ -41,11 +41,11 @@ risk:
   # max_hold_minutes auto-adjusted by style
   styles:
     scalp:
-      max_hold_minutes: 30
+      max_hold_minutes: 360
       tp_atr_mult: 1.0
       sl_atr_mult: 0.6
     day:
-      max_hold_minutes: 240
+      max_hold_minutes: 720
       tp_atr_mult: 2.0
       sl_atr_mult: 1.0
     swing:

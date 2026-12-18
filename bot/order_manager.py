@@ -272,9 +272,10 @@ class OrderManager:
         - Register PnL to RiskGate + ML sample + Excel
         """
         try:
-            positions = self.ex.fetch_positions()
+            positions = self.ex.fetch_positions(raise_on_error=True)
         except Exception as e:
-            logger.warning("fetch_positions: %s", e)
+            # IMPORTANT: on API error do nothing – never assume positions are closed
+            logger.warning("fetch_positions failed, skip cleanup this cycle: %s", e)
             return
 
         open_on_exchange = set()
@@ -293,6 +294,9 @@ class OrderManager:
             # Position closed → cleanup
             self._handle_close(sym)
 
+        # Safety net: cancel leftover TP/SL on symbols that have no position
+        self._sweep_orphan_orders(open_on_exchange)
+
         # Also check max_hold
         now = time.time()
         for sym, trade in list(self.risk.open_trades.items()):
@@ -301,24 +305,54 @@ class OrderManager:
                 logger.warning("Max hold reached for %s – attempting close", sym)
                 self._force_close(sym, trade)
 
+    def _cancel_protection(self, symbol: str, local: dict, trade: TradeRecord) -> None:
+        """Cancel SL+TP by id, then cancel-all as backup, then verify none is left."""
+        for oid_key in ("sl_order_id", "tp_order_id"):
+            oid = local.get(oid_key) or getattr(trade, oid_key, None)
+            if oid:
+                self.ex.cancel_order(str(oid), symbol)
+        self.ex.cancel_all_orders(symbol)
+        for attempt in range(3):
+            try:
+                left = self.ex.fetch_open_orders(symbol)
+            except Exception as e:
+                logger.warning("verify open orders %s: %s", symbol, e)
+                return
+            if not left:
+                logger.info("Protection orders of %s cancelled", symbol)
+                return
+            logger.warning("%s still has %d open order(s) – retry cancel (%d)", symbol, len(left), attempt + 1)
+            for o in left:
+                self.ex.cancel_order(str(o.get("id")), symbol)
+            self.ex.cancel_all_orders(symbol)
+            time.sleep(0.5)
+        logger.error("Could NOT cancel all orders of %s – sweep will retry next cycle", symbol)
+
+    def _sweep_orphan_orders(self, open_symbols: set) -> None:
+        """Any open (incl. algo) order on a symbol with no position = orphan → cancel.
+        Runs every cycle, so a missed cancel is fixed within one interval."""
+        try:
+            orders = self.ex.fetch_open_orders(None)
+        except Exception as e:
+            logger.debug("sweep fetch_open_orders: %s", e)
+            return
+        orphan_syms = set()
+        for o in orders:
+            sym = self.ex._normalize_symbol(o.get("symbol") or "")
+            if sym and sym not in open_symbols and sym not in self.risk.open_trades:
+                orphan_syms.add(sym)
+        for sym in orphan_syms:
+            logger.warning("Orphan orders on %s (no position) – cancelling", sym)
+            self.ex.cancel_all_orders(sym)
+
     def _handle_close(self, symbol: str) -> None:
         local = self._local.get(symbol, {})
         trade: Optional[TradeRecord] = local.get("trade") or self.risk.open_trades.get(symbol)
         if trade is None:
             return
 
-        # Cancel leftover protection orders
-        for oid_key in ("sl_order_id", "tp_order_id"):
-            oid = local.get(oid_key) or getattr(trade, oid_key, None)
-            if oid:
-                try:
-                    self.ex.cancel_order(str(oid), symbol)
-                except Exception:
-                    pass
-        try:
-            self.ex.cancel_all_orders(symbol)
-        except Exception:
-            pass
+        # Cancel leftover protection orders (algo TP/SL) – verify, never swallow silently
+        self._cancel_protection(symbol, local, trade)
 
         # Estimate PnL (prefer exchange realized if available)
         pnl = 0.0
