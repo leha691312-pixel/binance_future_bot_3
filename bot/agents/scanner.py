@@ -29,6 +29,8 @@ class ScannerAgent:
         self.min_score = float(scanner_cfg.get("min_score", 55))
         self.min_volume = float(scanner_cfg.get("min_volume_usdt", 5_000_000))
         self.usdt_only = bool(scanner_cfg.get("usdt_only", True))
+        # rank_by: volatility (default) | volume | mixed
+        self.rank_by = str(scanner_cfg.get("rank_by", "volatility")).lower().strip()
         self.blacklist: List[str] = list(scanner_cfg.get("blacklist", []))
         self.whitelist: List[str] = list(scanner_cfg.get("whitelist", []))
         self.top_n = int(config.get("trading", {}).get("top_n", 20))
@@ -58,6 +60,7 @@ class ScannerAgent:
             blacklist=self.blacklist,
             whitelist=self.whitelist or None,
             usdt_only=self.usdt_only,
+            rank_by=self.rank_by,
         )
         if not symbols:
             logger.warning("No symbols from get_top_symbols")
