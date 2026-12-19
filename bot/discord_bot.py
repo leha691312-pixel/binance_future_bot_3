@@ -70,16 +70,54 @@ class StatusView(View):
     @discord.ui.button(label="🔄 Restart", style=discord.ButtonStyle.danger, custom_id="restart")
     async def restart_btn(self, interaction: discord.Interaction, button: Button):
         await interaction.response.send_message("Restarting bot process…", ephemeral=True)
-        await self.bot.request_restart()
+        self.bot.request_restart()  # sync – do not await
 
     @discord.ui.button(label="⬇️ Pull & Restart", style=discord.ButtonStyle.danger, custom_id="pull_restart")
     async def pull_restart(self, interaction: discord.Interaction, button: Button):
-        await interaction.response.send_message("git pull + restart…", ephemeral=True)
+        """Force overwrite tracked files from origin, keep .env, then restart."""
+        await interaction.response.send_message(
+            "Force pull (`git reset --hard origin/<branch>`) + restart…\n"
+            "Local tracked changes will be overwritten. `.env` is kept.",
+            ephemeral=True,
+        )
+        root = os.getcwd()
         try:
-            subprocess.run(["git", "pull"], cwd=os.getcwd(), check=False, timeout=60)
+            br = subprocess.run(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                cwd=root, capture_output=True, text=True, timeout=30,
+            )
+            branch = (br.stdout or "main").strip() or "main"
+            if branch in ("HEAD", ""):
+                branch = "main"
+
+            steps = [
+                ["git", "fetch", "origin", "--prune"],
+                ["git", "reset", "--hard", f"origin/{branch}"],
+                # remove untracked that block updates; never delete secrets / venv / data
+                ["git", "clean", "-fd", "-e", ".env", "-e", ".venv", "-e", "data/", "-e", "logs/", "-e", "models/"],
+            ]
+            logs = []
+            for cmd in steps:
+                r = subprocess.run(
+                    cmd, cwd=root, capture_output=True, text=True, timeout=120,
+                )
+                out = ((r.stdout or "") + (r.stderr or "")).strip()
+                logs.append(f"$ {' '.join(cmd)}\n{out}")
+                logger.info("pull_restart: %s -> rc=%s", " ".join(cmd), r.returncode)
+
+            summary = "\n---\n".join(logs)[-1500:]
+            try:
+                await interaction.followup.send(f"```\n{summary}\n```", ephemeral=True)
+            except Exception:
+                pass
         except Exception as e:
-            logger.warning("git pull: %s", e)
-        await self.bot.request_restart()
+            logger.exception("force pull failed: %s", e)
+            try:
+                await interaction.followup.send(f"Force pull failed: `{e}`", ephemeral=True)
+            except Exception:
+                pass
+
+        self.bot.request_restart()  # sync – do not await
 
 
 class BlacklistModal(Modal, title="Blacklist"):
