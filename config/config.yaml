@@ -17,10 +17,10 @@ exchange:
 
 # Trading parameters
 trading:
-  top_n: 20                    # Scan top N symbols by volatility (USDT only)
+  top_n: 10                    # Scan top N symbols by volatility (USDT only)
   timeframe: "15m"             # Default TF for signals
   higher_timeframe: "1h"       # HTF for trend filter
-  max_positions: 3             # Max concurrent
+  max_positions: 5             # Max concurrent
   default_leverage: 5
   max_leverage: 10
   position_size_pct: 1.5
@@ -30,8 +30,8 @@ trading:
 risk:
   max_daily_loss_pct: 3.0
   max_drawdown_pct: 8.0
-  max_risk_per_trade_pct: 1.0
-  max_open_risk_pct: 4.0
+  max_risk_per_trade_pct: 1.5
+  max_open_risk_pct: 10.0
   kill_switch: false
   anti_duplicate_seconds: 60
   min_rr: 1.5
@@ -108,7 +108,7 @@ ml:
 
 # Discord Bot
 discord:
-  enabled: false
+  enabled: true
   token: ""
   channel_id: ""
   admin_ids: []
