@@ -8,6 +8,7 @@ Main Trading Bot loop.
 from __future__ import annotations
 
 import logging
+import subprocess
 import signal
 import sys
 import time
@@ -85,19 +86,14 @@ class TradingBot:
 
     def _update_equity(self) -> None:
         try:
-            mi = self.exchange.fetch_margin_info()
-            equity = mi.get("equity") or 0.0
-            free = mi.get("free") or 0.0
-            used = mi.get("used") or 0.0
-            if equity <= 0:
-                # last resort fallback (demo empty account still needs a number)
-                equity = 10_000.0
-                free = equity
-                logger.warning("Margin info empty – fallback equity=%.0f (kiểm tra API key / demo balance)", equity)
+            mi = self.exchange.fetch_balance_info()
+            equity = float(mi.get("equity") or mi.get("total") or 0)
+            free = float(mi.get("free") or 0)
+            used = float(mi.get("used") or 0)
             self.risk.update_equity(equity, free_margin=free, used_margin=used)
             logger.info(
                 "Margin: equity=%.2f free=%.2f used=%.2f available=%.2f",
-                equity, free, used, self.risk.available_margin(),
+                equity, free, used, free,
             )
         except Exception as e:
             logger.warning("equity update: %s", e)
@@ -151,9 +147,24 @@ class TradingBot:
 
         logger.info("Bot loop stopped. Positions were NOT closed.")
         if self._restart_requested:
-            logger.info("Restart requested – re-exec")
-            os_exec = getattr(__import__("os"), "execv")
-            os_exec(sys.executable, [sys.executable] + sys.argv)
+            # Windows-safe restart: absolute path to main.py (paths may contain spaces)
+            root = Path(__file__).resolve().parent.parent
+            main_py = root / "main.py"
+            cmd = [sys.executable, str(main_py), "--mode", str(self.mode)]
+            if getattr(self, "style", None):
+                cmd += ["--style", str(self.style)]
+            logger.info("Restart requested – spawning: %s (cwd=%s)", cmd, root)
+            try:
+                subprocess.Popen(
+                    cmd,
+                    cwd=str(root),
+                    close_fds=True,
+                    start_new_session=True,
+                )
+            except Exception as e:
+                logger.exception("Failed to spawn restart process: %s", e)
+            # Exit current process cleanly
+            raise SystemExit(0)
 
 
 def main():
