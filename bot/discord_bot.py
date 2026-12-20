@@ -33,7 +33,10 @@ class StatusView(View):
         embed.add_field(name="Equity", value=f"{st['equity']:.2f}", inline=True)
         embed.add_field(name="Daily PnL", value=f"{st['daily_pnl']:.2f}", inline=True)
         embed.add_field(name="Open", value=f"{st['open_positions']}/{st['max_positions']}", inline=True)
-        embed.add_field(name="Kill", value=str(st['is_killed']), inline=True)
+        kill_txt = str(st["is_killed"])
+        if st.get("kill_reason"):
+            kill_txt = f"{st['is_killed']} ({st['kill_reason']})"
+        embed.add_field(name="Kill", value=kill_txt, inline=True)
         embed.add_field(name="Symbols", value=", ".join(st["open_symbols"]) or "—", inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
@@ -45,7 +48,24 @@ class StatusView(View):
     @discord.ui.button(label="✅ Resume", style=discord.ButtonStyle.success, custom_id="resume")
     async def resume_btn(self, interaction: discord.Interaction, button: Button):
         self.bot.risk.set_kill_switch(False)
-        await interaction.response.send_message("Kill switch **OFF** – trading resumed.", ephemeral=True)
+        await interaction.response.send_message(
+            "Kill switch **OFF** (manual only).\n"
+            "Daily-loss / max-DD locks are **not** cleared — use **Unkill** for that.",
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="🟢 Unkill", style=discord.ButtonStyle.success, custom_id="unkill")
+    async def unkill_btn(self, interaction: discord.Interaction, button: Button):
+        """Clear manual kill + daily-loss + max-DD locks."""
+        info = self.bot.risk.unkill()
+        await interaction.response.send_message(
+            "**Unkill applied**\n"
+            f"Before: killed=`{info['before_killed']}` ({info['before_reason'] or '-'})\n"
+            f"After: killed=`{info['after_killed']}` ({info['after_reason'] or '-'})\n"
+            f"New day baseline equity=`{info['equity_start_day']:.2f}` | peak=`{info['peak_equity']:.2f}`\n"
+            "Bot can open new trades again (open positions unchanged).",
+            ephemeral=True,
+        )
 
     @discord.ui.button(label="blacklist", style=discord.ButtonStyle.secondary, custom_id="bl_list")
     async def bl_list(self, interaction: discord.Interaction, button: Button):

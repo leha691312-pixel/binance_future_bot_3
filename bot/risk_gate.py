@@ -121,6 +121,38 @@ class RiskGate:
         self.kill_switch = on
         logger.warning("Kill switch set to %s", on)
 
+    def unkill(self) -> dict:
+        """
+        Clear ALL kill locks so new entries are allowed again:
+        - manual kill_switch OFF
+        - reset equity_start_day to current (clears daily-loss lock)
+        - reset peak_equity to current (clears max-DD lock)
+        Does not close open positions.
+        """
+        before, reason_before = self.is_killed()
+        self.kill_switch = False
+        eq = float(self.current_equity or 0.0)
+        if eq > 0:
+            self.equity_start_day = eq
+            self.peak_equity = eq
+        self.daily_pnl = 0.0
+        self._day_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        after, reason_after = self.is_killed()
+        logger.warning(
+            "UNKILL: before_killed=%s (%s) → after_killed=%s (%s) equity_start=%.2f peak=%.2f",
+            before, reason_before or "-", after, reason_after or "-",
+            self.equity_start_day, self.peak_equity,
+        )
+        return {
+            "before_killed": before,
+            "before_reason": reason_before,
+            "after_killed": after,
+            "after_reason": reason_after,
+            "equity_start_day": self.equity_start_day,
+            "peak_equity": self.peak_equity,
+            "current_equity": self.current_equity,
+        }
+
     def can_open(
         self,
         symbol: str,
