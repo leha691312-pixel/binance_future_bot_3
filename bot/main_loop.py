@@ -86,10 +86,13 @@ class TradingBot:
 
     def _update_equity(self) -> None:
         try:
-            mi = self.exchange.fetch_balance_info()
-            equity = float(mi.get("equity") or mi.get("total") or 0)
-            free = float(mi.get("free") or 0)
+            # Correct API on BinanceFuturesExchange
+            mi = self.exchange.fetch_margin_info()
+            equity = float(mi.get("equity") or 0)
+            free = float(mi.get("free") or mi.get("available") or 0)
             used = float(mi.get("used") or 0)
+            if equity <= 0 and free > 0:
+                equity = free + used
             self.risk.update_equity(equity, free_margin=free, used_margin=used)
             logger.info(
                 "Margin: equity=%.2f free=%.2f used=%.2f available=%.2f",
@@ -98,7 +101,8 @@ class TradingBot:
         except Exception as e:
             logger.warning("equity update: %s", e)
             if self.risk.current_equity <= 0:
-                self.risk.update_equity(10_000.0, free_margin=10_000.0, used_margin=0.0)
+                # last-resort fallback so sizing does not crash; prefer real balance
+                self.risk.update_equity(1_000.0, free_margin=1_000.0, used_margin=0.0)
 
     def run_once(self) -> None:
         self._update_equity()
