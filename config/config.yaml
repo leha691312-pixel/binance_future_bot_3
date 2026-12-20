@@ -58,7 +58,7 @@ scanner:
   min_volume_usdt: 5000000
   usdt_only: true
   min_score: 55
-  blacklist: []
+  blacklist: [GUA/USDT:USDT, SLERF/USDT:USDT, PUMPBTC/USDT:USDT,KORU/USDT:USDT]
   whitelist: []
 
 # Price Action Strategies (pure PA + ICT/SMC + classic patterns)
